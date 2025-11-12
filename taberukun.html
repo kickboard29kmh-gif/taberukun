@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+<title>たべるくん</title>
+<style>
+  :root{--bg:#000;--wall:#144;--dot:#fff;--player:#ffda4d}
+  html,body{height:100%;margin:0;background:var(--bg);-webkit-user-select:none;-ms-user-select:none;user-select:none;}
+  #game{display:block;margin:0 auto;background:#000;touch-action:none}
+  .hint{color:#ddd;font-size:14px;text-align:center;padding:8px 12px}
+  footer{color:#888;text-align:center;font-size:12px;padding:8px}
+</style>
+</head>
+<body>
+<div class="hint">画面をスワイプでたべるくんを動かそう（敵なしのミニゲーム）</div>
+<canvas id="game"></canvas>
+<footer>たべるくん — swipe to move</footer>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const TILE = 24; // tile size in px
+const map = [
+"########################",
+"#..............##......#",
+"#.####.#####...##.####.#",
+"#......................#",
+"#.####.##.########.##..#",
+"#......##....##....##..#",
+"#.##########.##.##.##..#",
+"#......................#",
+"#.##.##########.##.##..#",
+"#..#...................#",
+"########################"
+];
+
+// resize canvas to fit width while keeping tiles square
+function fitCanvas(){
+  const maxW = Math.min(window.innerWidth, 720);
+  const cols = map[0].length;
+  const rows = map.length;
+  const scale = Math.floor(maxW / cols);
+  const tile = Math.max(12, Math.min(TILE, scale)); // keep tiles reasonable
+  canvas.width = cols * tile;
+  canvas.height = rows * tile;
+  tileSize = tile;
+}
+let tileSize = TILE;
+fitCanvas();
+window.addEventListener('resize', ()=>{ fitCanvas(); draw(); });
+
+// player (in tile coords)
+let px = 1, py = 1;
+let dirx = 0, diry = 0;
+let nextx = 0, nexty = 0;
+
+// dots set
+let dots = new Set();
+for(let y=0;y<map.length;y++){
+  for(let x=0;x<map[y].length;x++){
+    if(map[y][x]==='.') dots.add(y + ',' + x);
+  }
+}
+
+function draw(){
+  // background
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // draw map
+  for(let y=0;y<map.length;y++){
+    for(let x=0;x<map[y].length;x++){
+      const ch = map[y][x];
+      const px0 = x*tileSize, py0 = y*tileSize;
+      if(ch === '#'){
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--wall') || '#144';
+        ctx.fillRect(px0,py0,tileSize,tileSize);
+      } else if(ch === '.'){
+        // draw dot if not eaten
+        if(dots.has(y+','+x)){
+          ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--dot') || '#fff';
+          const r = Math.max(2, Math.floor(tileSize*0.12));
+          ctx.beginPath();
+          ctx.arc(px0 + tileSize/2, py0 + tileSize/2, r, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // draw player
+  const cx = px*tileSize + tileSize/2;
+  const cy = py*tileSize + tileSize/2;
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--player') || '#ffda4d';
+  const radius = Math.max(6, Math.floor(tileSize*0.4));
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI*2);
+  ctx.fill();
+}
+
+function canMove(x,y){
+  if(y<0||y>=map.length||x<0||x>=map[0].length) return false;
+  return map[y][x] !== '#';
+}
+
+// movement loop
+let lastTime = 0;
+function step(ts){
+  if(!lastTime) lastTime = ts;
+  const dt = ts - lastTime;
+  if(dt > 120){ // control speed (ms)
+    // attempt to turn to next direction if possible
+    if(nextx!==0 || nexty!==0){
+      if(canMove(px+nextx, py+nexty)){
+        dirx = nextx; diry = nexty;
+        nextx = 0; nexty = 0;
+      }
+    }
+    // move if possible
+    if(dirx!==0 || diry!==0){
+      if(canMove(px+dirx, py+diry)){
+        px += dirx; py += diry;
+      } else {
+        dirx = 0; diry = 0;
+      }
+    }
+    // eat dot
+    const key = py + ',' + px;
+    if(dots.has(key)){ dots.delete(key); }
+    lastTime = ts;
+    draw();
+  }
+  requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
+
+// touch controls: swipe detection
+let sx=0, sy=0, touching=false;
+canvas.addEventListener('touchstart', e=>{
+  const t = e.touches[0];
+  sx = t.clientX; sy = t.clientY; touching=true;
+});
+canvas.addEventListener('touchmove', e=>{
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchend', e=>{
+  if(!touching) return;
+  touching=false;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - sx;
+  const dy = t.clientY - sy;
+  if(Math.abs(dx) < 20 && Math.abs(dy) < 20) return; // tap small ignore
+  if(Math.abs(dx) > Math.abs(dy)){
+    // horizontal
+    if(dx > 0){ // right
+      attemptSetDir(1,0);
+    } else { attemptSetDir(-1,0); }
+  } else {
+    if(dy > 0){ attemptSetDir(0,1); }
+    else { attemptSetDir(0,-1); }
+  }
+});
+
+function attemptSetDir(nx,ny){
+  // if immediate move possible, set dir. else store as next
+  if(canMove(px+nx, py+ny)){
+    dirx = nx; diry = ny;
+    nextx = 0; nexty = 0;
+  } else {
+    nextx = nx; nexty = ny;
+  }
+}
+
+// allow keyboard arrows for desktop testing
+window.addEventListener('keydown', e=>{
+  if(e.key==='ArrowUp') attemptSetDir(0,-1);
+  if(e.key==='ArrowDown') attemptSetDir(0,1);
+  if(e.key==='ArrowLeft') attemptSetDir(-1,0);
+  if(e.key==='ArrowRight') attemptSetDir(1,0);
+});
+
+// initial draw
+draw();
+</script>
+</body>
+</html>
